@@ -1,58 +1,57 @@
 # platinum
 
-End-to-end orchestrated AI media-production pipeline that composes Claude, Flux.1, Wan 2.2, and Chatterbox-Turbo to transform public-domain literature into cinematic short films (3–15 min) with checkpoint-resume, three human gates, and automated quality validation.
+A Python pipeline that turns public-domain stories into narrated short films, 3 to 15 minutes long. Claude adapts the text, Flux.1 and Wan 2.2 make the visuals, Chatterbox-Turbo does the narration and FFmpeg puts it all together. Every stage saves a checkpoint, so a run can stop and pick up later, and a person approves the work at three points along the way.
 
-**Live demo:** [CONFIRM] · **Walkthrough:** [CONFIRM]
+## Why
 
-## Problem
-
-Broadcast-quality short films require orchestrating many specialized models (text→script, script→keyframes, keyframes→video, narration, voice synthesis, SFX, subtitles, color-grading) while maintaining visual coherence across scenes, controlling cost through efficient GPU scheduling, and preserving the ability to pause and resume days later. Manual orchestration is error-prone and loses context on restart.
+A short film like this needs a lot of separate models: script writing, keyframes, video, narration, voice, sound effects, subtitles and color grading. The scenes have to look consistent from one to the next, GPU time has to stay cheap, and a run has to survive being paused for days. Doing that by hand is easy to get wrong, and you lose track of where you were after a restart.
 
 ## What it does
 
-- **Fetches stories** from Project Gutenberg and Wikisource via source adapters; filters by length and quality criteria per track
-- **Adapts text into cinematic narration** via Claude Sonnet 4.5 with prompt caching (cost optimization); produces story metadata including visual themes, tone, and character arcs
-- **Generates visual context** (scene breakdown, character references, pose/depth maps) via intermediate Claude calls and MediaPipe skeleton extraction
-- **Synthesizes keyframes** via Flux.1 Dev with IP-Adapter FaceID and ControlNet Depth; runs aesthetic scoring (LAION v2) and anatomy validation; generates ~3 candidates per scene before human review
-- **Produces video clips** from keyframes via Wan 2.2 I2V (14B, 1280×720×77f@30fps, ~60 min/scene on RTX 4090); validates motion magnitude and black-frame tolerance
-- **Upscales to 1080p** via RealESRGAN; synthesizes narrator voice via Chatterbox-Turbo from a LibriVox reference sample
-- **Assembles the film** with FFmpeg: per-clip audio normalization, music (sidechain ducking), SFX, Whisper subtitles, master LUT color grade, and metadata
-- **Enforces three human gates**: story curation (reject low-fit), keyframe approval (select best per scene), final review (sign-off on complete film)
+- **Finds stories** on Project Gutenberg and Wikisource, and filters them by length and fit for each genre track.
+- **Adapts the text into narration** with Claude Sonnet 4.5, using prompt caching to keep costs down. It also writes story notes: visual themes, tone and character arcs.
+- **Builds visual context** for each scene: a scene breakdown, character references, and pose and depth maps, using Claude plus MediaPipe skeleton extraction.
+- **Makes keyframes** with Flux.1 Dev, IP-Adapter FaceID and ControlNet Depth. Each one gets an aesthetic score (LAION v2) and an anatomy check, and about 3 candidates per scene go to human review.
+- **Turns keyframes into video** with Wan 2.2 I2V (14B, 1280x720, 77 frames at 30 fps, about 60 minutes per scene on an RTX 4090), then checks the amount of motion and looks for black frames.
+- **Upscales to 1080p** with RealESRGAN, and generates the narrator's voice with Chatterbox-Turbo from a LibriVox reference sample.
+- **Assembles the film** with FFmpeg: audio levels evened out per clip, music that ducks under the narration, sound effects, Whisper subtitles, a master LUT color grade and metadata.
+- **Stops for a person three times:** picking the story, choosing the best keyframe for each scene, and signing off on the finished film.
 
 ## Stack
 
-**Orchestration & persistence:**
-Python 3.11, Typer CLI, SQLAlchemy 2 + aiosqlite, Alembic migrations, JSON story documents with atomic checkpoints
+**Orchestration and storage:**
+Python 3.11, Typer CLI, SQLAlchemy 2 with aiosqlite, Alembic migrations, and JSON story documents saved with atomic checkpoints
 
-**AI & media:**
+**AI and media:**
 - Claude Sonnet 4.5 (Anthropic SDK) with prompt caching
-- Flux.1 Dev via ComfyUI (IP-Adapter FaceID, ControlNet Depth)
-- Wan 2.2 I2V (14B) on vast.ai RTX 4090 via SSH + HTTP polling
-- Chatterbox-Turbo (voice cloning), Whisper (subtitles), RealESRGAN (upscale)
+- Flux.1 Dev through ComfyUI (IP-Adapter FaceID, ControlNet Depth)
+- Wan 2.2 I2V (14B) on a vast.ai RTX 4090, driven over SSH with HTTP polling
+- Chatterbox-Turbo (voice cloning), Whisper (subtitles), RealESRGAN (upscaling)
 - LAION Aesthetics v2, CLIP, MediaPipe (skeleton extraction)
 
-**Review & assembly:**
-Flask review UIs, FFmpeg (encoding, audio mixing), OpenCV (frame analysis)
+**Review and assembly:**
+Flask review screens, FFmpeg (encoding and audio mixing), OpenCV (frame analysis)
 
-**External:**
-Project Gutenberg API, vast.ai cloud GPU provisioning, YouTube Data API v3
+**External services:**
+Project Gutenberg API, vast.ai cloud GPUs, YouTube Data API v3
 
-## Architecture
+## How it's built
 
-A 21-stage immutable pipeline where each story flows through fetch → curate → adapt → scene-breakdown → visual-context → keyframe-gen → keyframe-review → video-gen → upscale → voice → music → sfx → subtitles → assembly → color-grade → final-review → thumbnail → publish. Each stage:
-- **Skips if already complete** (resume on restart)
-- **Checkpoints atomically** after each step (story JSON + SQLite projection)
-- **Halts on first failure**, preserving state for debugging
+Each story moves through these stages in order: fetch, curate, adapt, scene breakdown, visual context, keyframe generation, keyframe review, video generation, upscale, voice, music, sound effects, subtitles, assembly, color grade, final review, thumbnail and publish. For every stage, the pipeline:
 
-GPU-heavy stages (keyframe-gen, video-gen, upscale) run on a long-lived vast.ai RTX 4090 via SSH and ComfyUI HTTP polling (configurable timeout/retry). Orchestration, Flask review UIs, and FFmpeg assembly run locally. Human gates block pipeline progression until manual approval via Flask UI buttons.
+- **skips it if it's already done**, so a restart picks up where it left off
+- **saves a checkpoint** after each step (the story JSON plus a row in SQLite)
+- **stops at the first failure** and keeps the state so it can be debugged
+
+The GPU-heavy stages (keyframes, video and upscaling) run on a long-lived vast.ai RTX 4090, driven over SSH with ComfyUI HTTP polling. The timeout and retries are configurable. Everything else runs locally: orchestration, the Flask review screens and the FFmpeg assembly. At each human gate the pipeline waits until someone clicks approve in the Flask UI.
 
 ## Status
 
-**[CONFIRM]** Only Track 1 (Atmospheric Horror) is slated to ship; 4 additional genre tracks (childrens_fables, folktales_world_myths, scifi_concept, slice_of_life) are configured but not prioritized for initial launch.
+The core pipeline works from fetch through final review. Quality and integration testing are still going on, and no finished film has been published yet.
 
-**Publish module is currently a stub** — YouTube API dependencies installed; actual upload logic not yet implemented; marked for later phase.
+Track 1 (atmospheric horror) comes first. Four more genre tracks are configured but aren't a priority yet: children's fables, world folktales and myths, sci-fi concepts, and slice of life.
 
-Core pipeline (fetch through final-review) is functional. Quality and integration testing ongoing; [CONFIRM] no end-to-end story→film has shipped at stated quality bar yet.
+Publishing is a stub for now. The YouTube API libraries are installed, but the upload code isn't written yet.
 
 ## Run it
 
@@ -60,10 +59,10 @@ Core pipeline (fetch through final-review) is functional. Quality and integratio
 # Install (Python 3.11+)
 pip install -e ".[dev]"
 
-# Provision vast.ai RTX 4090 once
+# Set up the vast.ai RTX 4090 once
 bash scripts/vast_setup.sh
 
-# Acquire narrator voice reference and curated assets (one-time per track)
+# Get the narrator voice reference and curated assets (once per track)
 python scripts/acquire_librivox_voice.py --track atmospheric_horror
 python scripts/seed_lut_library.py
 python scripts/curate_music_library.py --interactive
@@ -71,26 +70,27 @@ python scripts/curate_music_library.py --interactive
 # Fetch candidate stories
 platinum fetch --track atmospheric_horror --limit 10
 
-# Interactively select which stories to produce
+# Pick which stories to produce
 platinum curate
 
-# Run full pipeline (pauses at each human gate)
+# Run the full pipeline (it pauses at each human gate)
 platinum render <story_id>
 
-# Approve keyframes via Flask gallery
+# Approve keyframes in the Flask gallery
 platinum review keyframes <story_id>
 
-# Final sign-off on assembled film
+# Sign off on the assembled film
 platinum review final <story_id>
 ```
 
-Async GPU polling is built-in; stages automatically retry on transient failures with exponential backoff. Logs stream to stdout and `data/logs/platinum.log`.
+GPU polling runs asynchronously, and stages retry temporary failures with exponential backoff. Logs go to stdout and to `data/logs/platinum.log`.
 
 ---
 
-**Orchestration engineering notes:**
-- Story documents are JSON; every stage outputs deterministic artifacts keyed to scene indices
-- StageRun audit log (SQLite) tracks timestamps, status, and error traces for each stage attempt
-- ComfyUI workflows are committed to the repo per track; GPU polling is configurable (default 5s interval, 2400 max polls for 60-min timeout)
-- Prompt caching on Claude calls saves ~75% on adaptation costs for multi-scene analysis
-- No CI/CD in place yet; manual testing on local + cloud instances
+**Notes on the orchestration:**
+
+- Story documents are JSON, and every stage writes predictable output files keyed by scene number.
+- A StageRun log in SQLite records the timestamps, status and errors for every stage attempt.
+- ComfyUI workflows are committed to the repo for each track. GPU polling is configurable (a 5-second interval by default, up to 2,400 polls for a 60-minute timeout).
+- Prompt caching on the Claude calls cuts adaptation costs by about 75% across multi-scene analysis.
+- There's no CI/CD yet. Testing is manual, both locally and on the cloud GPU.
