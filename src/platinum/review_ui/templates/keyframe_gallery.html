@@ -16,7 +16,7 @@
   <img class="thumb" alt="keyframe scene {{ scene.index }}"
        src="{{ url_for('image', story_id=story.id, relpath=scene_relpath(scene)) }}">
   {% else %}
-  <div class="thumb missing">no keyframe — regenerate or run keyframes</div>
+  <div class="thumb missing">no keyframe yet: regenerate it or run the keyframe stage</div>
   {% endif %}
   <div class="prompt-blurb" title="{{ scene.visual_prompt or '' }}">
     {{ (scene.visual_prompt or '(prompt cleared)') | truncate(140) }}
@@ -26,7 +26,7 @@
     <span class="score">LAION
       {% if selected_score is not none %}
         {{ "%.2f"|format(selected_score) }}
-      {% else %}—{% endif %}
+      {% else %}not scored{% endif %}
     </span>
     {% if scene.keyframe_candidates|length > 1 %}
     <details class="alternatives">
@@ -43,7 +43,7 @@
           <span>
             {% if ci < scene.keyframe_scores|length %}
               {{ "%.2f"|format(scene.keyframe_scores[ci]) }}
-            {% else %}—{% endif %}
+            {% else %}not scored{% endif %}
           </span>
         </button>
         {% endfor %}
